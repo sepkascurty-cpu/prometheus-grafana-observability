@@ -1,0 +1,52 @@
+# Starter alert rules for the observability stack.
+# ============================================================
+# Rule of thumb: alert on SYMPTOMS (error rate, latency,
+# saturation — the RED/USE methods), not causes. Every alert below
+# has a runbook-style annotation so the person paged at 3 AM knows
+# the first step. Tune thresholds from real data after a week of
+# running — defaults here are deliberately conservative.
+#
+# Loaded by prometheus.yml via `rule_files`.
+# ============================================================
+
+groups:
+  - name: service-health
+    rules:
+      # Page when more than 5% of requests fail for 5 minutes.
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          /
+          sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Error rate above 5% for 5 minutes"
+          description: "Service {{ $labels.job }} is returning 5xx for more than 5% of requests."
+          runbook: "Check the service logs in Loki for the same time range, then follow the slowest trace in Tempo."
+
+      # Warn when a scrape target stops answering entirely.
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus target {{ $labels.job }} is down"
+          description: "No metrics received from {{ $labels.instance }} for 2 minutes."
+          runbook: "curl {{ $labels.instance }}/metrics from the Prometheus container; check the process and the firewall."
+
+      # Warn when the slowest 5% of users wait more than 1 second.
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket[5m]))
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency above 1s for 5 minutes"
+          description: "The slowest 5% of requests to {{ $labels.job }} take over 1s."
+          runbook: "Open the slowest trace in Tempo for this time range and find the span eating the time."
