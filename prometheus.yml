@@ -1,0 +1,61 @@
+# Prometheus scrape configuration for the observability stack.
+# ============================================================
+# How it works (plain words): Prometheus is a security guard doing
+# rounds — every `scrape_interval` it walks to each target listed
+# below, asks "how are you?" at its /metrics door, and writes the
+# answer down. If a target stops answering, the `up` metric for it
+# drops to 0 and the TargetDown alert fires.
+#
+# Usage: mount this file in docker-compose.yml:
+#   prometheus:
+#     volumes:
+#       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+#       - ./alerts.yml:/etc/prometheus/alerts.yml:ro
+#     command:
+#       - '--config.file=/etc/prometheus/prometheus.yml'
+#       - '--rule.files=/etc/prometheus/alerts.yml'
+# ============================================================
+
+global:
+  # How often Prometheus scrapes every target by default.
+  # 15s is the sweet spot: fresh enough for alerts, light on load.
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  # Labels attached to every metric this Prometheus collects.
+  external_labels:
+    cluster: local-demo
+    replica: "0"
+
+# Alert rules evaluated against scraped data.
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+# Where alerts go: Alertmanager dedupes, groups and routes them.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+scrape_configs:
+  # Prometheus scrapes itself out of the box — free health signal.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Host CPU/memory/disk via node-exporter (:9100).
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # YOUR APP GOES HERE — replace the placeholder target with your
+  # service's host:port and make sure it exposes /metrics in
+  # Prometheus format (e.g. via a client library or /actuator).
+  - job_name: my-app
+    static_configs:
+      - targets: ["my-app:8080"]
+    # Drop high-cardinality labels before they reach storage:
+    # a `user_id` label here would create one time series per user.
+    metric_relabel_configs:
+      - source_labels: [user_id]
+        action: drop
